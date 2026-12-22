@@ -1000,7 +1000,7 @@ def test_write_json_atomic_roundtrip(tmp_path: Path) -> None:
     target = tmp_path / "diag.json"
     optimize_runner._write_json_atomic(str(target), {"a": [1, 2]})
     assert _load(target) == {"a": [1, 2]}
-    assert not (tmp_path / "diag.json.tmp").exists()
+    assert not list(tmp_path.glob("*.tmp"))
 
 
 def test_write_json_atomic_replace_failure_cleans_up(
@@ -1023,7 +1023,7 @@ def test_write_json_atomic_replace_failure_cleans_up(
     optimize_runner._write_json_atomic(str(target), {"new": True})
 
     assert _load(target) == {"old": True}
-    assert not (tmp_path / "diag.json.tmp").exists()
+    assert not list(tmp_path.glob("*.tmp"))
 
 
 def test_write_json_atomic_cleanup_failure_is_swallowed(

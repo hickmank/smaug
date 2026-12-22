@@ -197,6 +197,35 @@ def _run(coro_factory: Callable[[], object], timeout: float = 15.0) -> object:
 
 
 # ---------------------------------------------------------------------------
+# Registry saving
+# ---------------------------------------------------------------------------
+def test_failed_registry_save_keeps_previous_registry(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A save that fails mid-write leaves the previous registry loadable.
+
+    Regression test: the registry used to be truncated and rewritten in place,
+    so a reader (or a resume after a kill mid-write) could find an empty file.
+    """
+    reg = tmp_path / "reg.json"
+    agent = _make_agent(tmp_path, job_registry_path=str(reg))
+    agent._completed_jobs["c1"] = JobInfo(job_id="c1", status=JobStatus.COMPLETED)
+    agent._save_job_registry()
+
+    # An unencodable param makes json.dump raise after partial output.
+    agent._completed_jobs["c2"] = JobInfo(
+        job_id="c2", status=JobStatus.COMPLETED, params={"bad": object()}
+    )
+    with caplog.at_level(logging.WARNING, logger="AsyncSimAgent"):
+        agent._save_job_registry()
+    assert any("Failed to save job registry" in r.message for r in caplog.records)
+
+    reloaded = _make_agent(tmp_path, job_registry_path=str(reg))
+    assert reloaded.list_completed_jobs() == ["c1"]
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+# ---------------------------------------------------------------------------
 # Registry loading
 # ---------------------------------------------------------------------------
 def test_missing_registry_file_yields_empty_state(tmp_path: Path) -> None:
