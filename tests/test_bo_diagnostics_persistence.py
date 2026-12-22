@@ -36,7 +36,7 @@ def test_write_json_atomic_creates_file_and_no_temp(tmp_path: Path) -> None:
     path = os.path.join(str(tmp_path), "bo_diagnostics.json")
     _write_json_atomic(path, {"version": 1, "ticks": [1, 2, 3]})
     assert os.path.exists(path)
-    assert not os.path.exists(path + ".tmp")
+    assert not list(tmp_path.glob("*.tmp"))
     assert _read(path)["ticks"] == [1, 2, 3]
 
 

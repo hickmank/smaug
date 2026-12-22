@@ -30,6 +30,7 @@ from pathlib import Path
 import yaml
 
 from smaug.toolpack import load_toolpack
+from smaug.agents.utils import write_json_atomic
 from smaug.agents.async_simoptagent import (
     AsyncSimOptAgent,
     DiagnosticsConfig,
@@ -131,9 +132,10 @@ def _setup_signal_handlers(
 
 
 def _write_json(path: str, data: object) -> None:
+    # Best effort, but atomic: ``status.json`` is rewritten every tick while
+    # ``smaug status`` and other processes may be reading it.
     try:
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2)
+        write_json_atomic(path, data)
     except Exception:
         pass
 
@@ -298,31 +300,17 @@ def _handle_exit_stop_flag(
 
 
 def _write_json_atomic(path: str, data: object) -> None:
-    """Write JSON atomically (temp file + os.replace).
+    """Write JSON atomically and durably (temp file, fsync, os.replace).
 
-    Unlike :func:`_write_json` (a plain best-effort write), this writes to a
-    sibling temp file and atomically renames it into place, so a crash or
-    ``kill`` mid-write can never leave a truncated/corrupt file. Used for
-    ``bo_diagnostics.json``, which is read-modify-written on every BO tick.
+    Like :func:`_write_json`, but also fsyncs before the rename, so the file
+    survives a machine crash. Used for ``bo_diagnostics.json``, which is
+    read-modify-written on every BO tick. Never raises: diagnostics persistence
+    must not disrupt the run.
     """
-    tmp = f"{path}.tmp"
     try:
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2)
-            f.flush()
-            try:
-                os.fsync(f.fileno())
-            except OSError:
-                pass
-        os.replace(tmp, path)
+        write_json_atomic(path, data, fsync=True)
     except Exception:
-        # Best-effort cleanup of the temp file; never propagate (diagnostics
-        # persistence must not disrupt the run).
-        try:
-            if os.path.exists(tmp):
-                os.remove(tmp)
-        except Exception:
-            pass
+        pass
 
 
 def _downsample_ticks(

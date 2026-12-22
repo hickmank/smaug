@@ -42,6 +42,7 @@ from smaug.agents.utils import (
     _ensure_tool_has_required_args,
     _ensure_decorated,
     _field_list_from_args_schema,
+    write_json_atomic,
 )
 
 
@@ -525,7 +526,10 @@ class AsyncSimAgent:
 
             # Snapshot *and* write under the state lock: another thread may be
             # inserting or moving jobs, and two unsynchronized writers could
-            # interleave into a corrupt file. The write is small and fast.
+            # interleave into a corrupt file. The write is small and fast. The
+            # lock does not cover readers in other processes (``smaug status``,
+            # a resume), so the write is also atomic: they never see a partial
+            # file, and a kill mid-write keeps the previous registry.
             with self._state_lock:
                 data = {
                     "version": 1,
@@ -538,8 +542,7 @@ class AsyncSimAgent:
                         jid: _ji_to_dict(ji) for jid, ji in self._completed_jobs.items()
                     },
                 }
-                with open(self.job_registry_path, "w", encoding="utf-8") as f:
-                    json.dump(data, f, indent=2)
+                write_json_atomic(self.job_registry_path, data)
 
         except Exception as e:
             logging.getLogger("AsyncSimAgent").warning(

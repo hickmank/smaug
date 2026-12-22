@@ -1,8 +1,64 @@
 """Shared utility functions for agent validation and tool introspection.
 
 This module contains reusable validation helpers used by both async agents
-and the toolpack system to ensure tools are properly configured.
+and the toolpack system to ensure tools are properly configured, and the
+atomic JSON writer used for run-state files.
 """
+
+import json
+import os
+import uuid
+
+
+def write_json_atomic(path: str, data: object, *, fsync: bool = False) -> None:
+    """Write ``data`` as JSON to ``path`` so no reader ever sees a partial file.
+
+    The JSON goes to a uniquely named temp file in the same directory, which
+    then replaces ``path`` with :func:`os.replace` (atomic on POSIX within one
+    file system). The temp file is opened normally, so the result gets the
+    usual umask permissions (``tempfile.mkstemp`` would make it owner-only and
+    break group-shared run directories).
+
+    A concurrent reader (``smaug status``, a resume, a test) sees either the old
+    file or the new one, and a process killed mid-write (e.g. a walltime
+    ``SIGTERM``) leaves the old file intact instead of a truncated one.
+
+    Args:
+        path: Destination file.
+        data: JSON-serializable object.
+        fsync: Also flush the temp file to disk before the rename, so the new
+            content survives a machine crash, not just a process kill. Off by
+            default: it is slow on parallel file systems, and files rewritten
+            on every tick don't need it. An fsync error is ignored.
+
+    Raises:
+        Exception: Whatever serialization or I/O raised. The temp file is
+            removed first, and ``path`` is left unchanged.
+    """
+    # A per-call name, so concurrent writers never share a temp file. Mode "x"
+    # refuses an existing file, and the open sits outside the cleanup below so
+    # a failed open never removes a file this call didn't create.
+    tmp = f"{path}.{uuid.uuid4().hex}.tmp"
+    f = open(tmp, "x", encoding="utf-8")
+    try:
+        with f:
+            json.dump(data, f, indent=2)
+            if fsync:
+                f.flush()
+                # Best effort: some file systems reject fsync, and the rename
+                # alone still protects readers and survives a process kill.
+                try:
+                    os.fsync(f.fileno())
+                except OSError:
+                    pass
+        os.replace(tmp, path)
+    except BaseException:
+        # Covers KeyboardInterrupt too: never leave a stray temp file behind.
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def _ensure_decorated(name: str, tool_obj: object) -> None:
